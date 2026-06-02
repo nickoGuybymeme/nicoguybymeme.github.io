@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tag & Coin Collector</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: #222;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        #gameContainer {
+            position: relative;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+
+        canvas {
+            display: block;
+            border-radius: 4px;
+        }
+
+        /* Shop UI Overlay */
+        #shopBtn {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            padding: 8px 16px;
+            background-color: #ffcc00;
+            border: 2px solid #333;
+            border-radius: 5px;
+            font-weight: bold;
+            cursor: pointer;
+            z-index: 10;
+        }
+
+        #shopMenu {
+            display: none;
+            position: absolute;
+            top: 50px;
+            right: 10px;
+            background: rgba(0, 0, 0, 0.9);
+            border: 2px solid #fff;
+            padding: 15px;
+            border-radius: 8px;
+            color: white;
+            z-index: 10;
+            width: 200px;
+        }
+
+        .shop-item {
+            margin-bottom: 12px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .shop-item button {
+            background: #4CAF50;
+            color: white;
+            border: none;
+            padding: 6px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+            margin-top: 4px;
+        }
+
+        .shop-item button:hover {
+            background: #45a049;
+        }
+
+        .shop-item button:disabled {
+            background: #555;
+            cursor: not-allowed;
+        }
+
+        #closeShop {
+            background: #f44336;
+            color: white;
+            border: none;
+            width: 100%;
+            padding: 5px;
+            border-radius: 4px;
+            cursor: pointer;
+            margin-top: 5px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="gameContainer">
+    <button id="shopBtn">🛒 SHOP</button>
+    <div id="shopMenu">
+        <h3 style="margin-top:0; border-bottom: 1px solid #fff; padding-bottom: 5px;">Shop</h3>
+        <div class="shop-item">
+            <span>+1 Speed (Cost: 15)</span>
+            <button id="buySpeed">Buy Speed</button>
+        </div>
+        <div class="shop-item">
+            <span>Invincible Star (Cost: 50)</span>
+            <button id="buyStar">Buy Star (10s)</button>
+        </div>
+        <button id="closeShop">Close</button>
+    </div>
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+// UI Elements
+const shopBtn = document.getElementById("shopBtn");
+const shopMenu = document.getElementById("shopMenu");
+const closeShop = document.getElementById("closeShop");
+const buySpeedBtn = document.getElementById("buySpeed");
+const buyStarBtn = document.getElementById("buyStar");
+
+// Game State Variables
+let coinsCollected = 0;
+let level = 1;
+let gameOver = false;
+
+// Level Up Text Timer
+let levelUpTimer = 0;
+
+// Background Color handling (Starts green, shifts hue per level)
+let baseHue = 120; // 120 is green
+
+// Player Object
+const player = {
+    x: 400,
+    y: 300,
+    radius: 15,
+    speed: 4,
+    invincible: false,
+    invincibleTimer: 0
+};
+
+// Arrays for entities
+let coins = [];
+let taggers = [];
+
+// Keyboard Input Tracking
+const keys = {};
+window.addEventListener("keydown", e => keys[e.code] = true);
+window.addEventListener("keyup", e => keys[e.code] = false);
+
+// Shop Mechanics
+shopBtn.addEventListener("click", () => {
+    shopMenu.style.display = shopMenu.style.display === "block" ? "none" : "block";
+});
+closeShop.addEventListener("click", () => {
+    shopMenu.style.display = "none";
+});
+
+buySpeedBtn.addEventListener("click", () => {
+    if (coinsCollected >= 15) {
+        coinsCollected -= 15;
+        player.speed += 1.5;
+    }
+});
+
+buyStarBtn.addEventListener("click", () => {
+    if (coinsCollected >= 50 && !player.invincible) {
+        coinsCollected -= 50;
+        player.invincible = true;
+        player.invincibleTimer = 600; // 10 seconds at 60 FPS
+    }
+});
+
+// Helper: Spawn a Tagger
+function spawnTagger() {
+    // Spawn away from center player position
+    let tx = Math.random() * canvas.width;
+    let ty = Math.random() * canvas.height;
+    while (Math.hypot(tx - player.x, ty - player.y) < 150) {
+        tx = Math.random() * canvas.width;
+        ty = Math.random() * canvas.height;
+    }
+    taggers.push({
+        x: tx,
+        y: ty,
+        radius: 15,
+        speed: 2 + Math.random() * 1 // slightly randomized speeds
+    });
+}
+
+// Helper: Spawn a Coin
+function spawnCoin() {
+    coins.push({
+        x: Math.random() * (canvas.width - 40) + 20,
+        y: Math.random() * (canvas.height - 40) + 20,
+        radius: 8
+    });
+}
+
+// Initialize Game Entities
+spawnTagger(); // Start with 1 tagger
+setInterval(spawnCoin, 1000); // Spawn coin every 1 second
+
+// Main Game Loop
+function update() {
+    if (gameOver) return;
+
+    // 1. Handle Shop Button State
+    buySpeedBtn.disabled = coinsCollected < 15;
+    buyStarBtn.disabled = coinsCollected < 50 || player.invincible;
+
+    // 2. Player Movement
+    if (keys["ArrowUp"] || keys["KeyW"]) player.y -= player.speed;
+    if (keys["ArrowDown"] || keys["KeyS"]) player.y += player.speed;
+    if (keys["ArrowLeft"] || keys["KeyA"]) player.x -= player.speed;
+    if (keys["ArrowRight"] || keys["KeyD"]) player.x += player.speed;
+
+    // Canvas boundaries constraint
+    player.x = Math.max(player.radius, Math.min(canvas.width - player.radius, player.x));
+    player.y = Math.max(player.radius, Math.min(canvas.height - player.radius, player.y));
+
+    // 3. Invincibility Timer Countdown
+    if (player.invincible) {
+        player.invincibleTimer--;
+        if (player.invincibleTimer <= 0) {
+            player.invincible = false;
+        }
+    }
+
+    // 4. Coin Collision & Level Up Logic
+    for (let i = coins.length - 1; i >= 0; i--) {
+        let dist = Math.hypot(player.x - coins[i].x, player.y - coins[i].y);
+        if (dist < player.radius + coins[i].radius) {
+            coins.splice(i, 1);
+            coinsCollected++;
+
+            // Level Up Condition
+            if (coinsCollected >= 20) {
+                coinsCollected = 0; // Reset or subtract 20 depending on preference. Here it resets.
+                level++;
+                levelUpTimer = 90; // Show "Level Up!" text for 1.5 seconds (90 frames)
+                baseHue = (baseHue + 60) % 360; // Dynamic shift away from original green
+
+                // Add 1 tagger up to max 7 total
+                if (taggers.length < 7) {
+                    spawnTagger();
+                }
+            }
+        }
+    }
+
+    // 5. Tagger AI Movement & Collision
+    for (let tagger of taggers) {
+        // Move towards player
+        let dx = player.x - tagger.x;
+        let dy = player.y - tagger.y;
+        let angle = Math.atan2(dy, dx);
+        
+        tagger.x += Math.cos(angle) * tagger.speed;
+        tagger.y += Math.sin(angle) * tagger.speed;
+
+        // Tag Check
+        let dist = Math.hypot(player.x - tagger.x, player.y - tagger.y);
+        if (dist < player.radius + tagger.radius) {
+            if (!player.invincible) {
+                gameOver = true;
+            }
+        }
+    }
+}
+
+function draw() {
+    // Clear Screen with current dynamic background color
+    ctx.fillStyle = `hsl(${baseHue}, 60%, 40%)`;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Draw Coins
+    ctx.fillStyle = "#FFD700";
+    for (let coin of coins) {
+        ctx.beginPath();
+        ctx.arc(coin.x, coin.y, coin.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#B8860B";
+        ctx.stroke();
+    }
+
+    // Draw Taggers
+    ctx.fillStyle = "#FF3333";
+    for (let tagger of taggers) {
+        ctx.beginPath();
+        ctx.arc(tagger.x, tagger.y, tagger.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#660000";
+        ctx.stroke();
+    }
+
+    // Draw Player
+    ctx.fillStyle = player.invincible ? `hsl(${Date.now() % 360}, 100%, 60%)` : "#00CFFF"; 
+    ctx.beginPath();
+    ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#005580";
+    ctx.stroke();
+
+    // Draw HUD Texts
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "20px Arial";
+    ctx.fillText(`Coins: ${coinsCollected}/20`, 20, 40);
+    ctx.fillText(`Level: ${level}`, 20, 70);
+    ctx.fillText(`Taggers: ${taggers.length}/7`, 20, 100);
+
+    if (player.invincible) {
+        ctx.fillStyle = "#FFFF00";
+        ctx.fillText(`★ STAR POWER: ${(player.invincibleTimer / 60).toFixed(1)}s`, 20, 130);
+    }
+
+    // Draw "Level Up!" text if triggered
+    if (levelUpTimer > 0) {
+        ctx.fillStyle = "red";
+        ctx.font = "bold 50px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText("LEVEL UP!", canvas.width / 2, canvas.height / 2);
+        ctx.textAlign = "start"; // Reset orientation
+        levelUpTimer--;
+    }
+
+    // Game Over Overlay
+    if (gameOver) {
+        ctx.fillStyle = "rgba(0,0,0,0.75)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "#FF3333";
+        ctx.font = "bold 60px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText("YOU GOT TAGGED!", canvas.width / 2, canvas.height / 2 - 20);
+        ctx.fillStyle = "#FFF";
+        ctx.font = "24px Arial";
+        ctx.fillText("Refresh the page to play again", canvas.width / 2, canvas.height / 2 + 30);
+    }
+}
+
+function gameLoop() {
+    update();
+    draw();
+    requestAnimationFrame(gameLoop);
+}
+
+// Start Game Loop
+gameLoop();
+</script>
+
+</body>
+</html>
